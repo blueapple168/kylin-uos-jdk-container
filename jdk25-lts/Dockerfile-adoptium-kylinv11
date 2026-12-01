@@ -28,7 +28,7 @@ ARG MIRROR_GITHUB=""
 
 ARG OS_VERSION=v11-2503
 
-LABEL org.opencontainers.image.authors="blueapple1120@qq.com" \
+LABEL org.opencontainers.image.authors="blueapple" \
       org.opencontainers.image.version="1.0" \
       org.opencontainers.image.base.name="${BASE_IMAGE_REPO}:${BASE_IMAGE_TAG}" \
       org.opencontainers.image.description="Adoptium Temurin JDK 25 on Kylin Linux ${OS_VERSION} (multi-arch: amd64/arm64)" \

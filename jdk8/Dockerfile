@@ -22,7 +22,7 @@ ARG MIRROR_GITHUB=""
 
 ARG OS_VERSION=20-1070a
 
-LABEL org.opencontainers.image.authors="blueapple1120@qq.com" \
+LABEL org.opencontainers.image.authors="blueapple" \
       org.opencontainers.image.version="1.0" \
       org.opencontainers.image.base.name="${BASE_IMAGE_REPO}/${BASE_IMAGE_TAG}" \
       org.opencontainers.image.description="UOS ${OS_VERSION} JDK 1.8 (OpenJDK) Optimized Base Image (multi-arch: amd64/arm64)" \

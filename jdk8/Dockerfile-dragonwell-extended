@@ -26,7 +26,7 @@ ARG OS_VERSION=20-1070a
 # 下载链路由此推导：文件名把 + 换成 .，URL 路径把 + 转义为 %2B。
 ARG DRAGONWELL_RAW="8.30.29"
 
-LABEL org.opencontainers.image.authors="blueapple1120@qq.com" \
+LABEL org.opencontainers.image.authors="blueapple" \
       org.opencontainers.image.version="1.0" \
       org.opencontainers.image.base.name="${BASE_IMAGE_REPO}/${BASE_IMAGE_TAG}" \
       org.opencontainers.image.description="Alibaba Dragonwell 8 Extended JDK on UOS (multi-arch: amd64/arm64)" \
