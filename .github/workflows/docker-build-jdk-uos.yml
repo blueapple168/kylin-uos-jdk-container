@@ -629,8 +629,11 @@ jobs:
           echo "==> 镜像内 java -version: ${JAVA_VER:-读不到}"
 
           mkdir -p out
-          printf '{"variant":"%s","dir":"%s","tag":"%s","java_version":"%s"}\n' \
+          # os/osver/vendor/flavor 一并写进产物：cleanup-old-tags 靠它们判定"变体家族"，
+          # update-readme 靠它们把本次结果合并进已有表格（而不是整表覆盖）
+          printf '{"variant":"%s","dir":"%s","tag":"%s","java_version":"%s","os":"%s","osver":"%s","vendor":"%s","flavor":"%s"}\n' \
             "${{ matrix.variant }}" "${{ matrix.dir }}" "${TAG_NEW}" "${JAVA_VER}" \
+            "${{ matrix.os }}" "${{ matrix.osver }}" "${{ matrix.vendor }}" "${{ matrix.flavor }}" \
             > "out/${{ matrix.dir }}-${{ matrix.dockerfile }}.json"
 
           {
@@ -688,6 +691,9 @@ jobs:
       contents: read
       packages: write
     steps:
+      # 需要读 .github/variants.txt 里的 flavor 白名单，用于区分同主版本的功能变体
+      - uses: actions/checkout@v4
+
       - name: 下载本次构建的 tag
         uses: actions/download-artifact@v4
         with:
@@ -695,7 +701,7 @@ jobs:
           merge-multiple: true
           path: meta
 
-      - name: 删除旧规范 tag
+      - name: 删除同变体的旧 tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -703,13 +709,71 @@ jobs:
           PKG="$(echo '${{ github.repository }}' | cut -d/ -f2 | tr 'A-Z' 'a-z')"
           API="https://api.github.com/user/packages/container/${PKG}/versions"
 
-          # 本次构建产出的 tag，这些必须保留
-          KEEP="$(cat meta/*.json | jq -r '.tag' | sort -u)"
-          KEEP_N="$(printf '%s\n' "$KEEP" | grep -c . || true)"
-          echo "本次保留 ${KEEP_N} 个 tag:"
-          printf '  %s\n' $KEEP
+          # ── 1. 本次构建涉及哪些"变体家族" ────────────────────────────────
+          # 每个变体只产出唯一 tag: {os}-{osver}-{vendor}-{版本}[-{flavor}]
+          # 家族由三元组 (前缀P, 后缀S, JDK主版本M) 唯一确定，
+          # 只有"同一家族"的旧 tag 才允许删；未参与本次构建的变体一律不动。
+          #
+          # 这一条是硬约束：定时 bump 每次只改 1~3 个 Dockerfile，只构建部分变体。
+          # 若把"不在本次构建集合里"当成"旧 tag"来删，会把其它变体的镜像全部清空
+          # （历史事故：一次误删 9 个变体，registry 只剩 1 个 tag）。
+          : > /tmp/keep.txt
+          : > /tmp/families.txt
+          for f in meta/*.json; do
+            [ -f "$f" ] || continue
+            tag="$(jq -r '.tag // empty' "$f")"
+            [ -n "$tag" ] || continue
+            v_os="$(jq -r '.os // empty' "$f")"
+            v_osver="$(jq -r '.osver // empty' "$f")"
+            v_vendor="$(jq -r '.vendor // empty' "$f")"
+            v_flavor="$(jq -r '.flavor // empty' "$f")"
+            if [ -z "$v_os" ] || [ -z "$v_osver" ] || [ -z "$v_vendor" ]; then
+              echo "::error::${f} 缺少 os/osver/vendor，无法判定变体家族" >&2
+              exit 1
+            fi
+            P="${v_os}-${v_osver}-${v_vendor}-"
+            ver="${tag#"$P"}"
+            S=""
+            if [ -n "$v_flavor" ]; then
+              S="-${v_flavor}"
+              ver="${ver%"$S"}"
+            fi
+            M="${ver%%.*}"
+            printf '%s\n' "$tag" >> /tmp/keep.txt
+            printf '%s|%s|%s\n' "$P" "$S" "$M" >> /tmp/families.txt
+          done
 
-          # 拉全部 version（含 untagged 的子 manifest，只读不删）
+          KEEP_N="$(grep -c . /tmp/keep.txt || true)"
+          if [ "$KEEP_N" -eq 0 ]; then
+            echo "::error::本次没有任何构建产物，放弃清理（不动 registry）" >&2
+            exit 1
+          fi
+          echo "本次构建 ${KEEP_N} 个 tag，涉及 $(grep -c . /tmp/families.txt) 个变体家族:"
+          sed 's/^/  /' /tmp/keep.txt
+
+          # 已登记的 flavor 白名单：无 flavor 的变体不得吞掉带 flavor 的同主版本 tag
+          FLAVORS="$(awk -F'|' '!/^[[:space:]]*#/ && NF>=9 && $9!="" {print $9}' \
+            .github/variants.txt | sort -u | tr '\n' ' ')"
+          echo "已登记 flavor: ${FLAVORS:-（无）}"
+
+          # 判断 tag 是否属于某个变体家族
+          belongs() {
+            local t="$1" P="$2" S="$3" M="$4" mid fl
+            case "$t" in "$P"*) ;; *) return 1 ;; esac
+            if [ -n "$S" ]; then
+              case "$t" in *"$S") ;; *) return 1 ;; esac
+              mid="${t#"$P"}"
+              mid="${mid%"$S"}"
+            else
+              for fl in $FLAVORS; do
+                case "$t" in *-"$fl") return 1 ;; esac
+              done
+              mid="${t#"$P"}"
+            fi
+            [ "${mid%%.*}" = "$M" ]
+          }
+
+          # ── 2. 拉全部 version（含 untagged 的子 manifest，只读不删）──────
           : > /tmp/versions.jsonl
           page=1
           while :; do
@@ -724,8 +788,11 @@ jobs:
           done
           echo "registry 共 $(grep -c . /tmp/versions.jsonl || true) 个 version"
 
+          # ── 3. 只摘/删同家族的旧 tag ────────────────────────────────────
           deleted=0
           patched=0
+          kept=0
+          failed=0
           while IFS= read -r v; do
             [ -n "$v" ] || continue
             vid="$(printf '%s' "$v" | jq -r '.id')"
@@ -738,20 +805,35 @@ jobs:
             IFS=',' read -ra arr <<< "$tags"
             for t in "${arr[@]:-}"; do
               [ -n "$t" ] || continue
-              if printf '%s\n' "$KEEP" | grep -qxF "$t"; then
+              if grep -qxF "$t" /tmp/keep.txt; then
                 keep_here="${keep_here}${t} "
-              else
+                continue
+              fi
+              hit=""
+              while IFS='|' read -r P S M; do
+                [ -n "$P" ] || continue
+                if belongs "$t" "$P" "$S" "$M"; then
+                  hit=1
+                  break
+                fi
+              done < /tmp/families.txt
+              if [ -n "$hit" ]; then
                 drop_here="${drop_here}${t} "
+              else
+                # 不属于本次构建的变体 → 保留，绝不碰
+                keep_here="${keep_here}${t} "
+                kept=$((kept + 1))
               fi
             done
 
             if [ -z "$keep_here" ] && [ -n "$drop_here" ]; then
-              # 整个 version 上都是旧 tag：连 version 一起删（子 manifest 会跟着回收）
+              # 整个 version 上都是同家族的旧 tag：连 version 一起删
               code="$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
                 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
                 "${API}/${vid}")"
               echo "  删除 version ${vid}（旧 tag: ${drop_here}）-> HTTP ${code}"
               deleted=$((deleted + 1))
+              case "$code" in 2*) ;; *) failed=$((failed + 1)) ;; esac
             elif [ -n "$drop_here" ]; then
               # 新旧 tag 混在同一 version：只摘掉旧的
               keep_json="$(printf '%s' "$keep_here" | tr ' ' '\n' | grep -v '^$' | jq -R . | jq -sc .)"
@@ -762,14 +844,21 @@ jobs:
                 "${API}/${vid}")"
               echo "  摘掉旧 tag ${drop_here}（保留 ${keep_here}）-> HTTP ${code}"
               patched=$((patched + 1))
+              case "$code" in 2*) ;; *) failed=$((failed + 1)) ;; esac
             fi
           done < /tmp/versions.jsonl
+
+          if [ "$failed" -gt 0 ]; then
+            echo "::warning::有 ${failed} 次删除/摘 tag 请求未返回 2xx，请检查日志"
+          fi
 
           {
             echo "### 旧 tag 清理"
             echo ""
-            echo "- 删除 ${deleted} 个纯旧 tag 的 version"
+            echo "- 本次构建保留 ${KEEP_N} 个 tag（$(grep -c . /tmp/families.txt) 个变体家族）"
+            echo "- 删除 ${deleted} 个同家族纯旧 tag 的 version"
             echo "- 摘 tag ${patched} 个（新旧混在同一 version）"
+            echo "- 保留 ${kept} 个非本次构建变体的 tag（不动）"
             echo "- 无 tag 的子 manifest 一律跳过，不动"
           } >> "$GITHUB_STEP_SUMMARY"
 
