@@ -137,6 +137,14 @@ RUN set -euxo pipefail; \
     chmod 0644 "${OTEL_HOME}/opentelemetry-javaagent.jar"; \
     cd /; \
     \
+    # ---- 修正 setuptools 元数据版本号 ----
+    # 只改 METADATA 里的 Version 文本，实际代码仍是 39.2.0；版本号取构建当天日期。
+    # Kylin V11 的 python 小版本不一定是 3.6，这里用通配覆盖所有 3.x，找不到就静默跳过
+    for _m in /usr/lib/python3.*/site-packages/setuptools-*.dist-info/METADATA; do \
+        [ -f "$_m" ] || continue; \
+        sed -i "s/^Version: 39\.2\.0\$/Version: $(date +%Y.%m.%d)/" "$_m" || true; \
+    done; \
+    \
     # ---- 6. 清理构建垃圾 ----
     rm -rf /tmp/chk; \
     case "$(basename "$PKG_MGR")" in \
