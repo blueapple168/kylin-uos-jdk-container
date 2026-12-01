@@ -66,7 +66,7 @@ registry 上就是下面这 10 条，干净可枚举。
 | 镜像 tag | 镜像内 `java -version` |
 |---|---|
 | `kylin-v11-2503-temurin-25.0.5-8` | `25.0.5` |
-| `uos-20-1070a-dragonwell-17.0.21.1.22-2-standard` | `17.0.21.1.22` |
+| `uos-20-1070a-dragonwell-17.0.21.1.22-2-standard` | `17.0.21.1` |
 | `uos-20-1070a-dragonwell-21.0.13.1.14-2-standard` | `21.0.13.1.14` |
 | `uos-20-1070a-dragonwell-25.0.5.1.6-2-extended` | `25.0.5.1.6` |
 | `uos-20-1070a-dragonwell-25.0.5.1.6-2-standard` | `25.0.5.1.6` |
